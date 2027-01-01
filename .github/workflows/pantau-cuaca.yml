@@ -3,7 +3,7 @@ name: PACUL - Pantau Cuaca Sukolilo
 on:
   schedule:
     - cron: '*/10 * * * *'
-  workflow_dispatch: # Supaya bisa dites manual kapan saja
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -28,7 +28,7 @@ jobs:
           WAAJO_URL: ${{ secrets.WAAJO_URL }}
           WAAJO_API_KEY: ${{ secrets.WAAJO_API_KEY }}
           WAAJO_TARGET: ${{ secrets.WAAJO_TARGET }}
-        run: npm start
+        run: xvfb-run --auto-servernum npm start
 
       - name: Simpan status.json
         run: |
