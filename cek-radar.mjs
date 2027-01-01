@@ -1,5 +1,6 @@
 import fs from 'fs';
 import Jimp from 'jimp';
+import { chromium } from 'playwright-core';
 
 // === 1. KONFIGURASI LOKASI & THRESHOLD ===
 const SUKOLILO = { lat: -7.289, lon: 112.796 };
@@ -7,13 +8,6 @@ const ZOOM = 12;
 const RADIUS_PX = 8;        // Area sampel 17x17 piksel di sekitar Sukolilo (~2 km)
 const MIN_PIXELS = 5;       // Minimal 5 piksel berwarna agar tidak false alarm
 const COOLDOWN_MENIT = 30;  // Jeda minimal antar notifikasi jika level tidak naik
-
-const HEADERS_BMKG = {
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  'Referer': 'https://stamet-juanda.bmkg.go.id/radar/',
-  'X-Requested-With': 'XMLHttpRequest',
-  'Accept': '*/*'
-};
 
 // === 2. KONVERSI LAT/LON KE TILE & PIKSEL (WEB MERCATOR) ===
 function latLonToTilePixel(lat, lon, zoom) {
@@ -66,35 +60,79 @@ const LABEL_LEVEL = {
   4: 'UNGU (Hujan Ekstrem / Potensi Badai)'
 };
 
-// === 4. AMBIL TOKEN & GAMBAR RADAR BMKG ===
+// === 4. AMBIL TOKEN & GAMBAR RADAR LEWAT CHROME (TEMBUS CLOUDFLARE) ===
 async function ambilTileRadar(tileX, tileY) {
-  // Langkah 1: Minta token terbaru
-  const tokenRes = await fetch('https://stamet-juanda.bmkg.go.id/radar/wmts-token.php', {
-    headers: HEADERS_BMKG
+  const browser = await chromium.launch({
+    channel: 'chrome',
+    headless: true,
+    args: [
+      '--disable-blink-features=AutomationControlled',
+      '--no-sandbox',
+      '--disable-setuid-sandbox'
+    ]
   });
-  if (!tokenRes.ok) {
-    throw new Error(`Gagal ambil token BMKG (HTTP ${tokenRes.status}). Kemungkinan terblokir Cloudflare.`);
+
+  try {
+    const context = await browser.newContext({
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      viewport: { width: 1280, height: 720 }
+    });
+    const page = await context.newPage();
+
+    let tokenData = null;
+
+    // Tangkap respon wmts-token.php secara otomatis saat halaman dimuat
+    page.on('response', async (res) => {
+      if (res.url().includes('wmts-token.php') && res.status() === 200) {
+        try {
+          tokenData = await res.json();
+        } catch (_) {}
+      }
+    });
+
+    console.log('Membuka halaman radar BMKG Juanda...');
+    await page.goto('https://stamet-juanda.bmkg.go.id/radar/', {
+      waitUntil: 'domcontentloaded',
+      timeout: 45000
+    });
+
+    // Tunggu maksimal 15 detik hingga token tertangkap
+    for (let i = 0; i < 15; i++) {
+      if (tokenData) break;
+      await page.waitForTimeout(1000);
+    }
+
+    // Jika belum tertangkap otomatis, coba panggil langsung dari dalam browser
+    if (!tokenData) {
+      tokenData = await page.evaluate(async () => {
+        const res = await fetch('/radar/wmts-token.php');
+        if (!res.ok) throw new Error(`HTTP ${res.status} saat fetch wmts-token.php`);
+        return await res.json();
+      });
+    }
+
+    console.log('Token berhasil didapat:', { exp: tokenData.exp });
+
+    // Unduh gambar tile dari dalam browser agar membawa cookie cf_clearance
+    const v = Math.floor(Date.now() / 1000);
+    const tileUrl = `https://stamet-juanda.bmkg.go.id/wmts/tiles/cmax_png_isoband/${ZOOM}/${tileX}/${tileY}.png?_v=${v}&palette=nexrad&token=${tokenData.token}&exp=${tokenData.exp}`;
+
+    const base64Image = await page.evaluate(async (url) => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status} saat unduh tile radar`);
+      const buf = await res.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binary);
+    }, tileUrl);
+
+    return await Jimp.read(Buffer.from(base64Image, 'base64'));
+  } finally {
+    await browser.close();
   }
-  const tokenData = await tokenRes.json();
-  console.log('Respon wmts-token.php:', tokenData);
-
-  const token = tokenData.token;
-  const exp = tokenData.exp;
-  if (!token || !exp) {
-    throw new Error(`Format token tidak dikenali: ${JSON.stringify(tokenData)}`);
-  }
-
-  // Langkah 2: Ambil gambar tile radar Sukolilo
-  const v = Math.floor(Date.now() / 1000);
-  const tileUrl = `https://stamet-juanda.bmkg.go.id/wmts/tiles/cmax_png_isoband/${ZOOM}/${tileX}/${tileY}.png?_v=${v}&palette=nexrad&token=${token}&exp=${exp}`;
-
-  const imgRes = await fetch(tileUrl, { headers: HEADERS_BMKG });
-  if (!imgRes.ok) {
-    throw new Error(`Gagal unduh tile radar (HTTP ${imgRes.status})`);
-  }
-
-  const arrayBuffer = await imgRes.arrayBuffer();
-  return await Jimp.read(Buffer.from(arrayBuffer));
 }
 
 // === 5. KIRIM WA VIA WAAJO ===
