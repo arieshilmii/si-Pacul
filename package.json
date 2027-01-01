@@ -1,0 +1,11 @@
+{
+  "name": "pacul-sukolilo",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node cek-radar.mjs"
+  },
+  "dependencies": {
+    "jimp": "0.22.12"
+  }
+}
