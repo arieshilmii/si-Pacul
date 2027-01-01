@@ -40,23 +40,25 @@ function rgbToHsv(r, g, b) {
 }
 
 function deteksiLevelWarna(r, g, b, a) {
-  if (a < 100) return 0; // Transparan = cerah/tidak ada awan
+  if (a < 80) return 0; // Transparan = cerah/tidak ada awan
   const { h, s, v } = rgbToHsv(r, g, b);
-  if (s < 0.35 || v < 0.35) return 0;
+  if (s < 0.25 || v < 0.25) return 0;
 
-  if (h >= 270 && h <= 335) return 4; // Ungu / Magenta (Ekstrem)
-  if (h <= 15 || h >= 340) return 3;  // Merah (Sangat Lebat)
-  if (h > 15 && h <= 42) return 2;    // Oranye (Lebat)
-  if (h > 42 && h <= 68) return 1;    // Kuning (Sedang)
-  return 0;                           // Biru / Hijau = Aman
+  if (h >= 270 && h <= 335) return 5; // Ungu / Magenta (Ekstrem)
+  if (h <= 15 || h >= 340) return 4;  // Merah (Sangat Lebat)
+  if (h > 15 && h <= 42) return 3;    // Oranye (Lebat)
+  if (h > 42 && h <= 68) return 2;    // Kuning (Sedang)
+  if (h > 68 && h <= 220) return 1;   // Hijau / Biru Muda (Hujan Ringan)
+  return 0;
 }
 
 const LABEL_LEVEL = {
   0: 'AMAN',
-  1: 'KUNING (Hujan Sedang)',
-  2: 'ORANYE (Hujan Lebat)',
-  3: 'MERAH (Hujan Sangat Lebat)',
-  4: 'UNGU (Hujan Ekstrem / Potensi Badai)'
+  1: 'HIJAU (Hujan Ringan)',
+  2: 'KUNING (Hujan Sedang)',
+  3: 'ORANYE (Hujan Lebat)',
+  4: 'MERAH (Hujan Sangat Lebat)',
+  5: 'UNGU (Hujan Ekstrem / Potensi Badai)'
 };
 
 // === 4. AMBIL TILE RADAR TERBARU DARI RAINVIEWER ===
@@ -128,7 +130,7 @@ async function main() {
   console.log(`[${waktuWIB}] Cek Tile ${ZOOM}/${tileX}/${tileY} di piksel (${pixelX}, ${pixelY})`);
 
   const { image, radarTimeWIB } = await ambilTileRadar(tileX, tileY);
-  const hitungLevel = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  const hitungLevel = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
 
   for (let dx = -RADIUS_PX; dx <= RADIUS_PX; dx++) {
     for (let dy = -RADIUS_PX; dy <= RADIUS_PX; dy++) {
@@ -141,7 +143,7 @@ async function main() {
   }
 
   let levelTertinggi = 0;
-  for (let lvl = 4; lvl >= 1; lvl--) {
+  for (let lvl = 5; lvl >= 1; lvl--) {
     if (hitungLevel[lvl] >= MIN_PIXELS) {
       levelTertinggi = lvl;
       break;
@@ -153,11 +155,13 @@ async function main() {
   if (isTestWa) {
     console.log('Mode TES WA aktif, mengirim pesan uji coba...');
     const pesanTes =
-      `🧪 *TES KONEKSI - PACUL (Pantau Cuaca Sukolilo)*\n\n` +
-      `Sistem pemantau radar cuaca aktif dan terhubung ke Waajo.\n` +
-      `• *Status Saat Ini:* ${LABEL_LEVEL[levelTertinggi]}\n` +
-      `• *Waktu Radar:* ${radarTimeWIB} WIB\n` +
-      `• *Waktu Cek:* ${waktuWIB} WIB`;
+      `🧪 *Tes Koneksi - Si Pacul*\n` +
+      `       Sistem Pantau Cuaca Sukolilo\n\n` +
+      `Sistem pemantau radar cuaca aktif dan terhubung ke Waajo:\n` +
+      `- Status Saat Ini: ${LABEL_LEVEL[levelTertinggi]}\n` +
+      `- Waktu Radar: ${radarTimeWIB} WIB\n` +
+      `- Waktu Cek: ${waktuWIB} WIB\n\n` +
+      `Dikirim otomatis oleh simpel.sukolilo.online`;
 
     await kirimWaajo(pesanTes);
   } else {
@@ -169,13 +173,29 @@ async function main() {
       (selisihMenit >= COOLDOWN_MENIT || levelTertinggi > (status.lastLevel || 0));
 
     if (harusKirim) {
-      const pesan =
-        `⚠️ *PACUL - PANTAU CUACA SUKOLILO*\n\n` +
-        `Terdeteksi awan hujan di sekitar Kecamatan Sukolilo:\n` +
-        `• *Status:* ${LABEL_LEVEL[levelTertinggi]}\n` +
-        `• *Waktu Radar:* ${radarTimeWIB} WIB\n` +
-        `• *Sumber:* Radar Cuaca (RainViewer)\n\n` +
-        `Mohon kewaspadaan dan antisipasi di wilayah masing-masing. 🙏`;
+      let pesan = '';
+
+      if (levelTertinggi === 1) {
+        pesan =
+          `🌧️ *Laporan Si Pacul*\n` +
+          `       Sistem Pantau Cuaca Sukolilo\n\n` +
+          `Perhatian! Saat ini terdeteksi awan hujan di sekitar Kecamatan Sukolilo:\n` +
+          `- Status: ${LABEL_LEVEL[levelTertinggi]}\n` +
+          `- Waktu Radar: ${radarTimeWIB} WIB\n` +
+          `- Sumber: Radar Cuaca (RainViewer)\n\n` +
+          `Mohon kewaspadaan dan antisipasi di wilayah masing-masing. 🙏\n\n` +
+          `Dikirim otomatis oleh simpel.sukolilo.online`;
+      } else {
+        pesan =
+          `⚠️ *Laporan Si Pacul*\n` +
+          `       Sistem Pantau Cuaca Sukolilo\n\n` +
+          `*Perhatian!!* Terdeteksi awan hujan di sekitar Kecamatan Sukolilo:\n` +
+          `- Status: ${LABEL_LEVEL[levelTertinggi]}\n` +
+          `- Waktu Radar: ${radarTimeWIB} WIB\n` +
+          `- Sumber: Radar Cuaca (RainViewer)\n\n` +
+          `Mohon cek kondisi titik rawan genangan dan segera melaporkan kondisinya. 🙏\n\n` +
+          `Dikirim otomatis oleh simpel.sukolilo.online`;
+      }
 
       const terkirim = await kirimWaajo(pesan);
       if (terkirim) {
