@@ -1,12 +1,11 @@
 import fs from 'fs';
 import Jimp from 'jimp';
-import { chromium } from 'playwright-core';
 
 // === 1. KONFIGURASI LOKASI & THRESHOLD ===
 const SUKOLILO = { lat: -7.289, lon: 112.796 };
-const ZOOM = 12;
-const RADIUS_PX = 8;        // Area sampel 17x17 piksel di sekitar Sukolilo (~2 km)
-const MIN_PIXELS = 5;       // Minimal 5 piksel berwarna agar tidak false alarm
+const ZOOM = 7;             // Resolusi optimal API publik RainViewer
+const RADIUS_PX = 2;        // Area sampel 5x5 piksel di sekitar Sukolilo (~5 km)
+const MIN_PIXELS = 2;       // Minimal 2 piksel berwarna agar tidak false alarm
 const COOLDOWN_MENIT = 30;  // Jeda minimal antar notifikasi jika level tidak naik
 
 // === 2. KONVERSI LAT/LON KE TILE & PIKSEL (WEB MERCATOR) ===
@@ -60,86 +59,35 @@ const LABEL_LEVEL = {
   4: 'UNGU (Hujan Ekstrem / Potensi Badai)'
 };
 
-// === 4. AMBIL TOKEN & GAMBAR RADAR LEWAT CHROME (TEMBUS CLOUDFLARE) ===
+// === 4. AMBIL TILE RADAR TERBARU DARI RAINVIEWER ===
 async function ambilTileRadar(tileX, tileY) {
-  const browser = await chromium.launch({
-    channel: 'chrome',
-    headless: false, // Jalan di layar virtual xvfb agar tidak terdeteksi headless
-    args: [
-      '--disable-blink-features=AutomationControlled',
-      '--no-sandbox',
-      '--disable-setuid-sandbox'
-    ]
+  const metaRes = await fetch('https://api.rainviewer.com/public/weather-maps.json');
+  if (!metaRes.ok) {
+    throw new Error(`Gagal ambil metadata RainViewer (HTTP ${metaRes.status})`);
+  }
+  const meta = await metaRes.json();
+  const pastFrames = meta?.radar?.past || [];
+  if (pastFrames.length === 0) {
+    throw new Error('Data frame radar RainViewer kosong.');
+  }
+
+  const latest = pastFrames[pastFrames.length - 1];
+  const radarTimeWIB = new Date(latest.time * 1000).toLocaleString('id-ID', {
+    timeZone: 'Asia/Jakarta'
   });
 
-  try {
-    const context = await browser.newContext({
-      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      viewport: { width: 1280, height: 720 },
-      locale: 'id-ID'
-    });
+  // color=6 (NEXRAD Level III), options=1_1 (smooth + snow)
+  const tileUrl = `${meta.host}${latest.path}/256/${ZOOM}/${tileX}/${tileY}/6/1_1.png`;
+  console.log(`Mengunduh tile radar (${radarTimeWIB} WIB): ${tileUrl}`);
 
-    // Sembunyikan jejak Playwright dari Cloudflare
-    await context.addInitScript(() => {
-      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-    });
-
-    const page = await context.newPage();
-    let tokenData = null;
-
-    page.on('response', async (res) => {
-      if (res.url().includes('wmts-token.php') && res.status() === 200) {
-        try {
-          tokenData = await res.json();
-        } catch (_) {}
-      }
-    });
-
-    console.log('Membuka halaman radar BMKG Juanda...');
-    await page.goto('https://stamet-juanda.bmkg.go.id/radar/', {
-      waitUntil: 'domcontentloaded',
-      timeout: 45000
-    });
-
-    // Tunggu maksimal 20 detik hingga Cloudflare selesai & token tertangkap
-    for (let i = 0; i < 20; i++) {
-      if (tokenData) break;
-      if (i === 5 || i === 12) {
-        console.log(`Detik ke-${i}, judul halaman:`, await page.title());
-      }
-      await page.waitForTimeout(1000);
-    }
-
-    if (!tokenData) {
-      console.log('Judul halaman terakhir:', await page.title());
-      tokenData = await page.evaluate(async () => {
-        const res = await fetch('/radar/wmts-token.php');
-        if (!res.ok) throw new Error(`HTTP ${res.status} saat fetch wmts-token.php`);
-        return await res.json();
-      });
-    }
-
-    console.log('Token berhasil didapat:', { exp: tokenData.exp });
-
-    const v = Math.floor(Date.now() / 1000);
-    const tileUrl = `https://stamet-juanda.bmkg.go.id/wmts/tiles/cmax_png_isoband/${ZOOM}/${tileX}/${tileY}.png?_v=${v}&palette=nexrad&token=${tokenData.token}&exp=${tokenData.exp}`;
-
-    const base64Image = await page.evaluate(async (url) => {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status} saat unduh tile radar`);
-      const buf = await res.arrayBuffer();
-      const bytes = new Uint8Array(buf);
-      let binary = '';
-      for (let i = 0; i < bytes.byteLength; i++) {
-        binary += String.fromCharCode(bytes[i]);
-      }
-      return btoa(binary);
-    }, tileUrl);
-
-    return await Jimp.read(Buffer.from(base64Image, 'base64'));
-  } finally {
-    await browser.close();
+  const imgRes = await fetch(tileUrl);
+  if (!imgRes.ok) {
+    throw new Error(`Gagal unduh tile radar (HTTP ${imgRes.status})`);
   }
+
+  const arrayBuffer = await imgRes.arrayBuffer();
+  const image = await Jimp.read(Buffer.from(arrayBuffer));
+  return { image, radarTimeWIB };
 }
 
 // === 5. KIRIM WA VIA WAAJO ===
@@ -175,7 +123,7 @@ async function main() {
   const { tileX, tileY, pixelX, pixelY } = latLonToTilePixel(SUKOLILO.lat, SUKOLILO.lon, ZOOM);
   console.log(`[${waktuWIB}] Cek Tile ${ZOOM}/${tileX}/${tileY} di piksel (${pixelX}, ${pixelY})`);
 
-  const image = await ambilTileRadar(tileX, tileY);
+  const { image, radarTimeWIB } = await ambilTileRadar(tileX, tileY);
   const hitungLevel = { 1: 0, 2: 0, 3: 0, 4: 0 };
 
   for (let dx = -RADIUS_PX; dx <= RADIUS_PX; dx++) {
@@ -210,8 +158,8 @@ async function main() {
       `⚠️ *PACUL - PANTAU CUACA SUKOLILO*\n\n` +
       `Terdeteksi awan hujan di sekitar Kecamatan Sukolilo:\n` +
       `• *Status:* ${LABEL_LEVEL[levelTertinggi]}\n` +
-      `• *Waktu:* ${waktuWIB} WIB\n` +
-      `• *Sumber:* Radar BMKG Juanda\n\n` +
+      `• *Waktu Radar:* ${radarTimeWIB} WIB\n` +
+      `• *Sumber:* Radar Cuaca (RainViewer)\n\n` +
       `Mohon kewaspadaan dan antisipasi di wilayah masing-masing. 🙏`;
 
     const terkirim = await kirimWaajo(pesan);
