@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '*/10 * * * *'
   workflow_dispatch:
+    inputs:
+      test_wa:
+        description: 'Kirim pesan tes ke WA?'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -28,6 +33,7 @@ jobs:
           WAAJO_URL: ${{ secrets.WAAJO_URL }}
           WAAJO_API_KEY: ${{ secrets.WAAJO_API_KEY }}
           WAAJO_TARGET: ${{ secrets.WAAJO_TARGET }}
+          TEST_WA: ${{ inputs.test_wa }}
         run: npm start
 
       - name: Simpan status.json
