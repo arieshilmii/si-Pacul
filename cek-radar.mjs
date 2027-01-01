@@ -122,6 +122,7 @@ async function main() {
   const status = JSON.parse(fs.readFileSync('./status.json', 'utf8'));
   const now = new Date();
   const waktuWIB = now.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
+  const isTestWa = process.env.TEST_WA === 'true';
 
   const { tileX, tileY, pixelX, pixelY } = latLonToTilePixel(SUKOLILO.lat, SUKOLILO.lon, ZOOM);
   console.log(`[${waktuWIB}] Cek Tile ${ZOOM}/${tileX}/${tileY} di piksel (${pixelX}, ${pixelY})`);
@@ -149,25 +150,37 @@ async function main() {
 
   console.log('Deteksi piksel:', hitungLevel, '-> Status:', LABEL_LEVEL[levelTertinggi]);
 
-  const lastAlert = status.lastAlertTime ? new Date(status.lastAlertTime) : null;
-  const selisihMenit = lastAlert ? (now - lastAlert) / 60000 : 999;
-
-  const harusKirim =
-    levelTertinggi > 0 &&
-    (selisihMenit >= COOLDOWN_MENIT || levelTertinggi > (status.lastLevel || 0));
-
-  if (harusKirim) {
-    const pesan =
-      `⚠️ *PACUL - PANTAU CUACA SUKOLILO*\n\n` +
-      `Terdeteksi awan hujan di sekitar Kecamatan Sukolilo:\n` +
-      `• *Status:* ${LABEL_LEVEL[levelTertinggi]}\n` +
+  if (isTestWa) {
+    console.log('Mode TES WA aktif, mengirim pesan uji coba...');
+    const pesanTes =
+      `🧪 *TES KONEKSI - PACUL (Pantau Cuaca Sukolilo)*\n\n` +
+      `Sistem pemantau radar cuaca aktif dan terhubung ke Waajo.\n` +
+      `• *Status Saat Ini:* ${LABEL_LEVEL[levelTertinggi]}\n` +
       `• *Waktu Radar:* ${radarTimeWIB} WIB\n` +
-      `• *Sumber:* Radar Cuaca (RainViewer)\n\n` +
-      `Mohon kewaspadaan dan antisipasi di wilayah masing-masing. 🙏`;
+      `• *Waktu Cek:* ${waktuWIB} WIB`;
 
-    const terkirim = await kirimWaajo(pesan);
-    if (terkirim) {
-      status.lastAlertTime = now.toISOString();
+    await kirimWaajo(pesanTes);
+  } else {
+    const lastAlert = status.lastAlertTime ? new Date(status.lastAlertTime) : null;
+    const selisihMenit = lastAlert ? (now - lastAlert) / 60000 : 999;
+
+    const harusKirim =
+      levelTertinggi > 0 &&
+      (selisihMenit >= COOLDOWN_MENIT || levelTertinggi > (status.lastLevel || 0));
+
+    if (harusKirim) {
+      const pesan =
+        `⚠️ *PACUL - PANTAU CUACA SUKOLILO*\n\n` +
+        `Terdeteksi awan hujan di sekitar Kecamatan Sukolilo:\n` +
+        `• *Status:* ${LABEL_LEVEL[levelTertinggi]}\n` +
+        `• *Waktu Radar:* ${radarTimeWIB} WIB\n` +
+        `• *Sumber:* Radar Cuaca (RainViewer)\n\n` +
+        `Mohon kewaspadaan dan antisipasi di wilayah masing-masing. 🙏`;
+
+      const terkirim = await kirimWaajo(pesan);
+      if (terkirim) {
+        status.lastAlertTime = now.toISOString();
+      }
     }
   }
 
