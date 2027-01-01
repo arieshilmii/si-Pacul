@@ -64,7 +64,7 @@ const LABEL_LEVEL = {
 async function ambilTileRadar(tileX, tileY) {
   const browser = await chromium.launch({
     channel: 'chrome',
-    headless: true,
+    headless: false, // Jalan di layar virtual xvfb agar tidak terdeteksi headless
     args: [
       '--disable-blink-features=AutomationControlled',
       '--no-sandbox',
@@ -75,13 +75,18 @@ async function ambilTileRadar(tileX, tileY) {
   try {
     const context = await browser.newContext({
       userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      viewport: { width: 1280, height: 720 }
+      viewport: { width: 1280, height: 720 },
+      locale: 'id-ID'
     });
-    const page = await context.newPage();
 
+    // Sembunyikan jejak Playwright dari Cloudflare
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+    });
+
+    const page = await context.newPage();
     let tokenData = null;
 
-    // Tangkap respon wmts-token.php secara otomatis saat halaman dimuat
     page.on('response', async (res) => {
       if (res.url().includes('wmts-token.php') && res.status() === 200) {
         try {
@@ -96,14 +101,17 @@ async function ambilTileRadar(tileX, tileY) {
       timeout: 45000
     });
 
-    // Tunggu maksimal 15 detik hingga token tertangkap
-    for (let i = 0; i < 15; i++) {
+    // Tunggu maksimal 20 detik hingga Cloudflare selesai & token tertangkap
+    for (let i = 0; i < 20; i++) {
       if (tokenData) break;
+      if (i === 5 || i === 12) {
+        console.log(`Detik ke-${i}, judul halaman:`, await page.title());
+      }
       await page.waitForTimeout(1000);
     }
 
-    // Jika belum tertangkap otomatis, coba panggil langsung dari dalam browser
     if (!tokenData) {
+      console.log('Judul halaman terakhir:', await page.title());
       tokenData = await page.evaluate(async () => {
         const res = await fetch('/radar/wmts-token.php');
         if (!res.ok) throw new Error(`HTTP ${res.status} saat fetch wmts-token.php`);
@@ -113,7 +121,6 @@ async function ambilTileRadar(tileX, tileY) {
 
     console.log('Token berhasil didapat:', { exp: tokenData.exp });
 
-    // Unduh gambar tile dari dalam browser agar membawa cookie cf_clearance
     const v = Math.floor(Date.now() / 1000);
     const tileUrl = `https://stamet-juanda.bmkg.go.id/wmts/tiles/cmax_png_isoband/${ZOOM}/${tileX}/${tileY}.png?_v=${v}&palette=nexrad&token=${tokenData.token}&exp=${tokenData.exp}`;
 
