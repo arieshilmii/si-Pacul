@@ -105,9 +105,12 @@ async function kirimWaajo(pesan) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`
+      'apikey': apiKey
     },
-    body: JSON.stringify({ target, message: pesan })
+    body: JSON.stringify({
+      recipient_number: target,
+      text: pesan
+    })
   });
 
   console.log('Status Waajo:', res.status, await res.text());
